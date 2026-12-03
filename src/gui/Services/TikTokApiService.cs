@@ -18,6 +18,36 @@ namespace TikTokRecorderGui.Services
     {
         private const string TIKREC_API = "https://tikrec.com";
         private const string TIKTOK_BASE = "https://www.tiktok.com";
+        private const int DEFAULT_HTTP_TIMEOUT_MS = 6000;
+
+        /// <summary>
+        /// WebClient subclass with bounded request timeout so slow/stalled API calls
+        /// cannot block the Live Models background refresh worker for 100s per model.
+        /// </summary>
+        private sealed class TimeoutWebClient : WebClient
+        {
+            private readonly int _timeoutMs;
+
+            public TimeoutWebClient(int timeoutMs)
+            {
+                _timeoutMs = timeoutMs;
+            }
+
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                var request = base.GetWebRequest(address);
+                if (request != null)
+                {
+                    request.Timeout = _timeoutMs;
+                    var httpRequest = request as HttpWebRequest;
+                    if (httpRequest != null)
+                    {
+                        httpRequest.ReadWriteTimeout = _timeoutMs;
+                    }
+                }
+                return request;
+            }
+        }
 
         public TikTokApiService()
         {
@@ -27,11 +57,11 @@ namespace TikTokRecorderGui.Services
         }
 
         /// <summary>
-        /// Creates a configured WebClient with proper headers.
+        /// Creates a configured WebClient with proper headers and bounded timeout.
         /// </summary>
-        private WebClient CreateClient()
+        private WebClient CreateClient(int timeoutMs = DEFAULT_HTTP_TIMEOUT_MS)
         {
-            var client = new WebClient();
+            var client = new TimeoutWebClient(timeoutMs);
             client.Headers[HttpRequestHeader.UserAgent] = 
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
             client.Headers[HttpRequestHeader.Referer] = "https://www.tiktok.com/";
@@ -164,10 +194,14 @@ namespace TikTokRecorderGui.Services
                 using (var client = CreateClient())
                 {
                     // Get signed URL from TikRec
-                    var signUrl = TIKREC_API + "/tiktok/room/api/sign?unique_id=" + username;
+                    var signUrl = TIKREC_API + "/tiktok/room/api/sign?unique_id=" + Uri.EscapeDataString(username);
                     Console.WriteLine("[TikTokApi] GetRoomId: Calling " + signUrl);
                     var signResponse = client.DownloadString(signUrl);
-                    Console.WriteLine("[TikTokApi] GetRoomId: Sign response = " + signResponse.Substring(0, Math.Min(200, signResponse.Length)));
+                    if (string.IsNullOrWhiteSpace(signResponse))
+                    {
+                        Console.WriteLine("[TikTokApi] GetRoomId: Empty sign response");
+                        return null;
+                    }
                     var signJson = JObject.Parse(signResponse);
                     var signedPath = signJson["signed_path"] != null ? signJson["signed_path"].Value<string>() : null;
 
@@ -181,6 +215,11 @@ namespace TikTokRecorderGui.Services
                     var roomUrl = TIKTOK_BASE + signedPath;
                     Console.WriteLine("[TikTokApi] GetRoomId: Getting room from " + roomUrl);
                     var roomResponse = client.DownloadString(roomUrl);
+                    if (string.IsNullOrWhiteSpace(roomResponse))
+                    {
+                        Console.WriteLine("[TikTokApi] GetRoomId: Empty room response from TikTok");
+                        return null;
+                    }
                     
                     if (roomResponse.Contains("Please wait"))
                     {
@@ -409,7 +448,7 @@ namespace TikTokRecorderGui.Services
                     Color.FromArgb(255, 100, 150),  // Pink
                     Color.FromArgb(100, 200, 200),  // Teal
                 };
-                var bgColor = colors[Math.Abs(hash) % colors.Length];
+                var bgColor = colors[(hash & 0x7FFFFFFF) % colors.Length];
                 
                 // Fill background with gradient
                 using (var brush = new LinearGradientBrush(

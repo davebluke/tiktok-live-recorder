@@ -16,12 +16,21 @@ namespace TikTokRecorderGui.Controls
         private int _viewerCount = 0;
         private string _title = "";
         private int _pendingUploads = 0;
+        private bool _hasLiveSnapshot = false;
         private ToolTip _cardToolTip = new ToolTip();
 
         public LiveModelCard()
         {
             InitializeComponent();
             SetRoundedCorners();
+        }
+
+        /// <summary>
+        /// Gets whether this card currently displays a real live snapshot (rather than an initials placeholder).
+        /// </summary>
+        public bool HasLiveSnapshot
+        {
+            get { return _hasLiveSnapshot; }
         }
 
         /// <summary>
@@ -119,7 +128,7 @@ namespace TikTokRecorderGui.Controls
         /// <summary>
         /// Sets the snapshot image.
         /// </summary>
-        public void SetSnapshot(Image image)
+        public void SetSnapshot(Image image, bool isPlaceholder = false)
         {
             if (image == null)
             {
@@ -127,23 +136,24 @@ namespace TikTokRecorderGui.Controls
                 return;
             }
 
-            Console.WriteLine("[LiveModelCard] SetSnapshot: Setting image " + image.Width + "x" + image.Height + " for " + _username);
-            
-            if (pictureSnapshot.Image != null)
+            if (pictureSnapshot.Image != null && ! ReferenceEquals(pictureSnapshot.Image, image))
             {
                 var oldImage = pictureSnapshot.Image;
                 pictureSnapshot.Image = null;
                 oldImage.Dispose();
             }
             pictureSnapshot.Image = image;
+            _hasLiveSnapshot = !isPlaceholder;
             
             // Ensure the picture box is visible and properly rendered
             pictureSnapshot.Visible = true;
             pictureSnapshot.BringToFront();
+            if (_pendingUploads > 0)
+            {
+                lblPendingBadge.BringToFront();
+            }
             pictureSnapshot.Invalidate();
             pictureSnapshot.Update();
-            
-            Console.WriteLine("[LiveModelCard] SetSnapshot: Image set successfully, pictureSnapshot.Image is " + (pictureSnapshot.Image != null ? "not null" : "null"));
         }
 
         /// <summary>
@@ -151,6 +161,7 @@ namespace TikTokRecorderGui.Controls
         /// </summary>
         public void ClearSnapshot()
         {
+            _hasLiveSnapshot = false;
             if (pictureSnapshot.Image != null)
             {
                 var oldImage = pictureSnapshot.Image;

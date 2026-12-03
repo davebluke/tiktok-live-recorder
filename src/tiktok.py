@@ -559,7 +559,8 @@ class TikTok:
                                 stream_url=stream_url,
                                 ffmpeg_path=self.ffmpeg,
                                 status_dir=self.status_manager.status_dir,  # Use same dir as status files
-                                capture_interval=60  # Update every 60 seconds
+                                capture_interval=15,  # Update every 15 seconds to match GUI refresh options
+                                stream_url_provider=lambda rid=room_id: self._refresh_stream_url(room_id=rid),
                             )
                             self.thumbnail_capturer.start()
                         except Exception as thumb_err:
@@ -567,9 +568,10 @@ class TikTok:
                         
                         status = self.start_recording(stream_url, room_id=room_id)
                         
-                        # Stop thumbnail capture when recording ends
+                        # Stop thumbnail capture and remove stale snapshot when recording ends
                         if self.thumbnail_capturer:
-                            self.thumbnail_capturer.stop()
+                            self.thumbnail_capturer.cleanup()
+                            self.thumbnail_capturer = None
                         
                         # Handle different end statuses
                         if status == "STOP_AND_EXIT":

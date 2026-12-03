@@ -6,6 +6,12 @@ namespace TikTokRecorderGui.Controls
 
         protected override void Dispose(bool disposing)
         {
+            if (disposing && pictureSnapshot != null && pictureSnapshot.Image != null)
+            {
+                var img = pictureSnapshot.Image;
+                pictureSnapshot.Image = null;
+                img.Dispose();
+            }
             if (disposing && (components != null))
             {
                 components.Dispose();

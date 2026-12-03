@@ -23,9 +23,14 @@ namespace TikTokRecorderGui
         private bool _showRecordingOnly = false;
         private int _thumbnailSizeIndex = 1; // 0=Small, 1=Medium, 2=Large, 3=XL
         private BackgroundWorker _liveModelsWorker;
+        private volatile bool _pendingLiveModelsReload = false;
 
-        // Track live model cards
+        // Track live model cards and last loaded local .jpg write timestamps (UTC)
         private Dictionary<string, LiveModelCard> _modelCards = new Dictionary<string, LiveModelCard>();
+        private Dictionary<string, DateTime> _lastThumbWriteTimesUtc = new Dictionary<string, DateTime>();
+
+        // Ignore leftover .jpg files older than 15 minutes from previous broadcasts
+        private const double MaxLocalThumbnailAgeMinutes = 15.0;
 
         // Track user's column sort preferences so auto-refresh preserves them
         private string _statusSortColumnName = null;
@@ -348,14 +353,244 @@ namespace TikTokRecorderGui
             }
         }
 
-        private void LoadLiveModels()
+        /// <summary>
+        /// Safely loads a local JPEG thumbnail into an independent Bitmap detached from any MemoryStream,
+        /// using shared read access with short retries in case Python/FFmpeg is mid-rename.
+        /// Returns null if the file is missing, stale (from an old session), or unreadable.
+        /// </summary>
+        private Bitmap LoadLocalThumbnailSafe(string localThumbPath, out DateTime lastWriteUtc)
         {
+            lastWriteUtc = DateTime.MinValue;
+            if (string.IsNullOrEmpty(localThumbPath) || !File.Exists(localThumbPath))
+                return null;
+
+            try
+            {
+                var info = new FileInfo(localThumbPath);
+                if (!info.Exists || info.Length < 200)
+                    return null;
+
+                lastWriteUtc = info.LastWriteTimeUtc;
+                if ((DateTime.UtcNow - lastWriteUtc).TotalMinutes > MaxLocalThumbnailAgeMinutes)
+                {
+                    // Stale leftover thumbnail from an earlier broadcast
+                    return null;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    byte[] bytes;
+                    using (var fs = new FileStream(localThumbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        if (fs.Length < 200)
+                            return null;
+                        bytes = new byte[fs.Length];
+                        int offset = 0;
+                        while (offset < bytes.Length)
+                        {
+                            int read = fs.Read(bytes, offset, bytes.Length - offset);
+                            if (read <= 0) break;
+                            offset += read;
+                        }
+                    }
+
+                    // Clone into a standalone Bitmap while MemoryStream is still open
+                    // (GDI+ requires the stream of Image.FromStream to remain open unless cloned)
+                    using (var ms = new MemoryStream(bytes))
+                    using (var decoded = Image.FromStream(ms))
+                    {
+                        return new Bitmap(decoded);
+                    }
+                }
+                catch (IOException)
+                {
+                    if (attempt < 2)
+                        System.Threading.Thread.Sleep(30);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[MainForm] Error decoding local thumbnail '" + localThumbPath + "': " + ex.Message);
+                    return null;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Checks if a newer local .jpg exists on disk (or forceReload is requested) for a recording model
+        /// and updates the card's snapshot immediately on the UI thread without waiting on network APIs.
+        /// </summary>
+        private bool TryRefreshCardLocalSnapshot(LiveModelCard card, string username, bool forceReload)
+        {
+            if (card == null || string.IsNullOrEmpty(username) || string.IsNullOrEmpty(_statusDirectory))
+                return false;
+
+            var localThumbPath = Path.Combine(_statusDirectory, username + ".jpg");
+            if (!File.Exists(localThumbPath))
+                return false;
+
+            try
+            {
+                var info = new FileInfo(localThumbPath);
+                if (!info.Exists || info.Length < 200)
+                    return false;
+
+                DateTime writeUtc = info.LastWriteTimeUtc;
+                if ((DateTime.UtcNow - writeUtc).TotalMinutes > MaxLocalThumbnailAgeMinutes)
+                    return false;
+
+                DateTime prevUtc;
+                bool hasPrev = _lastThumbWriteTimesUtc.TryGetValue(username, out prevUtc);
+                if (!forceReload && card.HasLiveSnapshot && hasPrev && writeUtc <= prevUtc)
+                {
+                    // Already displaying this exact or newer snapshot
+                    return true;
+                }
+
+                DateTime loadedUtc;
+                var bmp = LoadLocalThumbnailSafe(localThumbPath, out loadedUtc);
+                if (bmp != null)
+                {
+                    card.SetSnapshot(bmp, isPlaceholder: false);
+                    _lastThumbWriteTimesUtc[username] = loadedUtc;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[MainForm] TryRefreshCardLocalSnapshot error for " + username + ": " + ex.Message);
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Immediately syncs Live Model cards and reloads local .jpg snapshots from disk (<10ms, zero network).
+        /// Ensures manual Refresh clicks and timer ticks always update screenshots even if TikTok API is slow.
+        /// </summary>
+        private int RefreshLocalSnapshots(bool forceReload, bool onlyFirstTimeCapture = false)
+        {
+            int refreshedCount = 0;
+            try
+            {
+                var statuses = _statusService.GetAllStatuses()
+                    .Where(s => s.AgeSeconds <= 3600)
+                    .OrderByDescending(s => s.State == "RECORDING")
+                    .ThenBy(s => s.Username)
+                    .ToList();
+
+                var activeUsers = new HashSet<string>(StringComparer.Ordinal);
+
+                foreach (var status in statuses)
+                {
+                    if (string.IsNullOrEmpty(status.Username) || !activeUsers.Add(status.Username))
+                        continue;
+
+                    bool isRecording = (status.State == "RECORDING");
+                    LiveModelCard card;
+                    bool isNewCard = false;
+
+                    if (!_modelCards.TryGetValue(status.Username, out card))
+                    {
+                        card = new LiveModelCard();
+                        card.Username = status.Username;
+                        var cardSize = GetThumbnailCardSize();
+                        card.SetCardSize(cardSize.Width, cardSize.Height);
+                        _modelCards[status.Username] = card;
+                        flowLayoutModels.Controls.Add(card);
+                        isNewCard = true;
+                    }
+
+                    card.State = status.State;
+                    card.IsRecording = isRecording;
+                    if (isRecording)
+                    {
+                        card.IsLive = true;
+                    }
+                    card.PendingUploads = status.TelegramPending;
+
+                    if (isRecording)
+                    {
+                        if (!onlyFirstTimeCapture || !card.HasLiveSnapshot)
+                        {
+                            if (TryRefreshCardLocalSnapshot(card, status.Username, forceReload))
+                            {
+                                refreshedCount++;
+                            }
+                            else if (isNewCard && !card.HasLiveSnapshot)
+                            {
+                                card.SetSnapshot(_tikTokApi.CreatePlaceholderImage(status.Username), isPlaceholder: true);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _lastThumbWriteTimesUtc.Remove(status.Username);
+                        if (isNewCard || card.HasLiveSnapshot)
+                        {
+                            card.SetSnapshot(_tikTokApi.CreatePlaceholderImage(status.Username), isPlaceholder: true);
+                        }
+                    }
+
+                    ApplyRecordingFilter(card);
+                }
+
+                // Remove cards for users no longer active
+                var toRemove = _modelCards.Keys.Where(u => !activeUsers.Contains(u)).ToList();
+                foreach (var username in toRemove)
+                {
+                    LiveModelCard removedCard;
+                    if (_modelCards.TryGetValue(username, out removedCard))
+                    {
+                        flowLayoutModels.Controls.Remove(removedCard);
+                        removedCard.Dispose();
+                        _modelCards.Remove(username);
+                    }
+                    _lastThumbWriteTimesUtc.Remove(username);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[MainForm] Error in RefreshLocalSnapshots: " + ex.Message);
+            }
+
+            return refreshedCount;
+        }
+
+        private void LoadLiveModels(bool forceReloadLocal = false)
+        {
+            // Always refresh local .jpg snapshots immediately on the UI thread first (never blocked by HTTP calls)
+            RefreshLocalSnapshots(forceReload: forceReloadLocal);
+
             if (!_liveModelsWorker.IsBusy)
             {
-                // Show loading feedback
-                lblLiveDiskSpace.Text = "\u23f3 Loading live models...";
+                _pendingLiveModelsReload = false;
+                lblLiveDiskSpace.Text = "\u23f3 Refreshing live models...";
                 lblLiveDiskSpace.ForeColor = Color.FromArgb(180, 180, 255);
-                _liveModelsWorker.RunWorkerAsync();
+                var workerArgs = new LiveModelsWorkerArgs
+                {
+                    StatusDirectory = _statusDirectory,
+                    ShowRecordingOnly = chkShowRecordingOnly.Checked
+                };
+                _liveModelsWorker.RunWorkerAsync(workerArgs);
+            }
+            else
+            {
+                // Queue a follow-up pass so manual Refresh or timer ticks are never silently dropped
+                _pendingLiveModelsReload = true;
+                if (forceReloadLocal)
+                {
+                    lblLiveDiskSpace.Text = "\ud83d\udd04 Snapshots refreshed (" + DateTime.Now.ToString("HH:mm:ss") + ") - updating live info...";
+                    lblLiveDiskSpace.ForeColor = Color.FromArgb(140, 220, 180);
+                }
             }
         }
 
@@ -363,86 +598,83 @@ namespace TikTokRecorderGui
         {
             try
             {
-                // Get usernames from status files (on background thread)
-                var statuses = _statusService.GetAllStatuses();
-                
-                // Filter out stale entries (heartbeat > 1 hour old) to avoid
-                // wasting API calls on months-old dead entries
-                statuses = statuses.Where(s => s.AgeSeconds <= 3600).ToList();
-                
+                var args = e.Argument as LiveModelsWorkerArgs;
+                bool showRecordingOnly = args != null && args.ShowRecordingOnly;
+                string statusDir = (args != null && !string.IsNullOrEmpty(args.StatusDirectory))
+                    ? args.StatusDirectory
+                    : _statusDirectory;
+
+                // Prioritize RECORDING models first so active streams never wait behind offline models
+                var statuses = _statusService.GetAllStatuses()
+                    .Where(s => s.AgeSeconds <= 3600)
+                    .OrderByDescending(s => s.State == "RECORDING")
+                    .ThenBy(s => s.Username)
+                    .ToList();
+
                 var usernames = statuses
                     .Select(s => s.Username)
                     .Distinct()
                     .ToList();
 
-                Console.WriteLine("[MainForm] LoadLiveModels: Processing " + usernames.Count + " active users");
-
-                var results = new List<ModelCardData>();
+                Console.WriteLine("[MainForm] LoadLiveModels: Processing " + usernames.Count + " active users (recordingOnly=" + showRecordingOnly + ")");
 
                 foreach (var username in usernames)
                 {
                     var status = statuses.First(s => s.Username == username);
+                    bool isRecording = (status.State == "RECORDING");
+
                     var cardData = new ModelCardData
                     {
                         Username = username,
                         State = status.State,
-                        IsRecording = status.State == "RECORDING",
-                        PendingUploads = status.TelegramPending
+                        IsRecording = isRecording,
+                        IsLive = isRecording,
+                        PendingUploads = status.TelegramPending,
+                        IsPlaceholder = false
                     };
 
-                    // Fetch live info (blocking call on background thread)
+                    // Skip slow external API calls for non-recording models when "Only show recording models" is checked
+                    if (!isRecording && showRecordingOnly)
+                    {
+                        _liveModelsWorker.ReportProgress(0, cardData);
+                        continue;
+                    }
+
                     try
                     {
-                        var liveInfo = _tikTokApi.GetLiveInfoAsync(username).Result;
-                        cardData.IsLive = liveInfo.IsLive;
+                        var liveInfo = _tikTokApi.GetLiveInfo(username);
+                        cardData.IsLive = isRecording || liveInfo.IsLive;
                         cardData.ViewerCount = liveInfo.ViewerCount;
                         cardData.Title = liveInfo.Title;
 
-                        // Thumbnail logic: show live thumbnail only for RECORDING models
-                        // For offline/waiting models, always show initials
-                        if (cardData.IsRecording)
+                        if (isRecording)
                         {
-                            // Try local thumbnail first (captured by Python recorder)
-                            var localThumbPath = Path.Combine(_statusDirectory, username + ".jpg");
+                            // Only download API cover/avatar fallback if no fresh local .jpg exists on disk yet
+                            var localThumbPath = Path.Combine(statusDir, username + ".jpg");
+                            bool hasFreshLocalThumb = false;
                             if (File.Exists(localThumbPath))
                             {
-                                try
-                                {
-                                    // Load from file bytes to avoid locking
-                                    var bytes = File.ReadAllBytes(localThumbPath);
-                                    using (var ms = new MemoryStream(bytes))
-                                    {
-                                        cardData.Thumbnail = Image.FromStream(ms);
-                                        Console.WriteLine("[MainForm] Loaded local thumbnail for " + username);
-                                    }
-                                }
-                                catch (Exception imgEx)
-                                {
-                                    Console.WriteLine("[MainForm] Error loading local thumbnail: " + imgEx.Message);
-                                    cardData.Thumbnail = _tikTokApi.CreatePlaceholderImage(username);
-                                }
+                                var fi = new FileInfo(localThumbPath);
+                                hasFreshLocalThumb = fi.Exists && fi.Length >= 200 &&
+                                                     (DateTime.UtcNow - fi.LastWriteTimeUtc).TotalMinutes <= MaxLocalThumbnailAgeMinutes;
                             }
-                            else
+
+                            if (!hasFreshLocalThumb && !string.IsNullOrEmpty(liveInfo.ThumbnailUrl))
                             {
-                                // Fallback: try API thumbnail for recording models
-                                cardData.Thumbnail = _tikTokApi.GetUserThumbnail(username, liveInfo.ThumbnailUrl);
+                                var apiThumb = _tikTokApi.GetThumbnail(liveInfo.ThumbnailUrl);
+                                if (apiThumb != null)
+                                {
+                                    cardData.Thumbnail = apiThumb;
+                                    cardData.IsPlaceholder = false;
+                                }
                             }
-                        }
-                        else
-                        {
-                            // Offline/waiting models always show initials
-                            cardData.Thumbnail = _tikTokApi.CreatePlaceholderImage(username);
                         }
                     }
                     catch (Exception ex)
                     {
                         Console.WriteLine("[MainForm] Error fetching live info for " + username + ": " + ex.Message);
-                        // Use placeholder when API fails
-                        cardData.Thumbnail = _tikTokApi.CreatePlaceholderImage(username);
                     }
 
-                    results.Add(cardData);
-                    
                     // Report progress for UI update
                     _liveModelsWorker.ReportProgress(0, cardData);
                 }
@@ -478,8 +710,12 @@ namespace TikTokRecorderGui
                         card.Dispose();
                         _modelCards.Remove(username);
                     }
+                    _lastThumbWriteTimesUtc.Remove(username);
                 }
             }
+
+            // Catch any local .jpg written while the background API pass was running
+            RefreshLocalSnapshots(forceReload: false);
 
             // Update status feedback
             int visibleCount = _modelCards.Count;
@@ -493,34 +729,79 @@ namespace TikTokRecorderGui
                 // Restore normal disk space display
                 UpdateDiskSpace();
             }
+
+            // If user clicked Refresh or snapshot timer ticked while busy, run the queued reload now
+            if (_pendingLiveModelsReload && !this.IsDisposed)
+            {
+                _pendingLiveModelsReload = false;
+                LoadLiveModels(forceReloadLocal: false);
+            }
         }
 
         private void UpdateOrCreateModelCard(ModelCardData data)
         {
             LiveModelCard card;
+            bool isNewCard = false;
 
             if (!_modelCards.TryGetValue(data.Username, out card))
             {
-                // Create new card with configured thumbnail size
                 card = new LiveModelCard();
                 card.Username = data.Username;
                 var cardSize = GetThumbnailCardSize();
                 card.SetCardSize(cardSize.Width, cardSize.Height);
                 _modelCards[data.Username] = card;
                 flowLayoutModels.Controls.Add(card);
+                isNewCard = true;
             }
 
             // Update card info
             card.State = data.State;
             card.IsRecording = data.IsRecording;
             card.IsLive = data.IsLive;
-            card.ViewerCount = data.ViewerCount;
-            card.Title = data.Title;
+            if (data.ViewerCount > 0 || !data.IsRecording)
+            {
+                card.ViewerCount = data.ViewerCount;
+            }
+            if (!string.IsNullOrEmpty(data.Title))
+            {
+                card.Title = data.Title;
+            }
             card.PendingUploads = data.PendingUploads;
 
-            if (data.Thumbnail != null)
+            if (data.IsRecording)
             {
-                card.SetSnapshot(data.Thumbnail);
+                // Always prefer local captured live screenshot on disk
+                bool hasLocal = TryRefreshCardLocalSnapshot(card, data.Username, forceReload: false);
+                if (hasLocal)
+                {
+                    if (data.Thumbnail != null)
+                    {
+                        data.Thumbnail.Dispose();
+                        data.Thumbnail = null;
+                    }
+                }
+                else if (data.Thumbnail != null)
+                {
+                    card.SetSnapshot(data.Thumbnail, isPlaceholder: data.IsPlaceholder);
+                    data.Thumbnail = null;
+                }
+                else if (isNewCard && !card.HasLiveSnapshot)
+                {
+                    card.SetSnapshot(_tikTokApi.CreatePlaceholderImage(data.Username), isPlaceholder: true);
+                }
+            }
+            else
+            {
+                _lastThumbWriteTimesUtc.Remove(data.Username);
+                if (data.Thumbnail != null)
+                {
+                    data.Thumbnail.Dispose();
+                    data.Thumbnail = null;
+                }
+                if (isNewCard || card.HasLiveSnapshot)
+                {
+                    card.SetSnapshot(_tikTokApi.CreatePlaceholderImage(data.Username), isPlaceholder: true);
+                }
             }
 
             // Apply filter
@@ -535,32 +816,13 @@ namespace TikTokRecorderGui
             {
                 RefreshStatusGrid();
                 RefreshTelegramGrid();
-                UpdateCardsPendingUploads();
+                // Sync card states/pending badges & load initial screenshot for newly started streams
+                RefreshLocalSnapshots(forceReload: false, onlyFirstTimeCapture: true);
                 _refreshCountdown = _statusRefreshInterval;
             }
 
             lblRefreshStatus.Text = "Auto-refresh in " + _refreshCountdown + "s";
             lblTelegramRefreshStatus.Text = "Auto-refresh in " + _refreshCountdown + "s";
-        }
-
-        private void UpdateCardsPendingUploads()
-        {
-            try
-            {
-                var statuses = _statusService.GetAllStatuses();
-                foreach (var status in statuses)
-                {
-                    LiveModelCard card;
-                    if (_modelCards.TryGetValue(status.Username, out card))
-                    {
-                        card.PendingUploads = status.TelegramPending;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[MainForm] Error updating pending uploads: " + ex.Message);
-            }
         }
 
         private void RefreshTelegramGrid()
@@ -692,7 +954,7 @@ namespace TikTokRecorderGui
         {
             if (tabControl.SelectedTab == tabLiveModels)
             {
-                LoadLiveModels();
+                LoadLiveModels(forceReloadLocal: false);
             }
         }
 
@@ -715,7 +977,8 @@ namespace TikTokRecorderGui
 
         private void btnRefreshNow_Click(object sender, EventArgs e)
         {
-            LoadLiveModels();
+            // Force immediate reload of all local .jpg screenshots from disk + queue API metadata refresh
+            LoadLiveModels(forceReloadLocal: true);
         }
 
         private void chkShowRecordingOnly_CheckedChanged(object sender, EventArgs e)
@@ -726,6 +989,12 @@ namespace TikTokRecorderGui
             foreach (var card in _modelCards.Values)
             {
                 ApplyRecordingFilter(card);
+            }
+
+            // If user unchecked "Only show recording models", fetch live status for WAITING models too
+            if (!_showRecordingOnly)
+            {
+                LoadLiveModels(forceReloadLocal: false);
             }
 
             // Persist the checkbox state immediately
@@ -767,7 +1036,9 @@ namespace TikTokRecorderGui
                     _thumbnailSizeIndex = settingsForm.ThumbnailSizeIndex;
 
                     _statusService = new StatusService(_statusDirectory);
+                    _lastThumbWriteTimesUtc.Clear();
                     RefreshStatusGrid();
+                    LoadLiveModels(forceReloadLocal: true);
 
                     // If thumbnail size changed, resize all existing cards
                     if (thumbnailSizeChanged)
@@ -945,6 +1216,16 @@ namespace TikTokRecorderGui
         {
             _defaultTab = tabControl.SelectedIndex;
             SettingsForm.SaveDefaultTab(_defaultTab);
+
+            if (tabControl.SelectedTab == tabLiveModels)
+            {
+                // Refresh local screenshots immediately upon switching to Live Models tab
+                RefreshLocalSnapshots(forceReload: false);
+                if (cmbRefreshInterval.SelectedIndex != 4)
+                {
+                    LoadLiveModels(forceReloadLocal: false);
+                }
+            }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1055,6 +1336,15 @@ namespace TikTokRecorderGui
     }
 
     /// <summary>
+    /// Arguments passed to the Live Models BackgroundWorker.
+    /// </summary>
+    internal class LiveModelsWorkerArgs
+    {
+        public string StatusDirectory { get; set; }
+        public bool ShowRecordingOnly { get; set; }
+    }
+
+    /// <summary>
     /// Data class for passing model card info between threads.
     /// </summary>
     internal class ModelCardData
@@ -1066,6 +1356,7 @@ namespace TikTokRecorderGui
         public int ViewerCount { get; set; }
         public string Title { get; set; }
         public Image Thumbnail { get; set; }
+        public bool IsPlaceholder { get; set; }
         public int PendingUploads { get; set; }
     }
 }
