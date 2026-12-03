@@ -72,7 +72,7 @@ class ThumbnailCapturer:
         cmd = [
             self.ffmpeg_path,
             "-y",  # Overwrite output
-            "-loglevel", "warning",  # Show warnings too for debugging
+            "-loglevel", "error",  # Suppress benign H.264 warnings
             # Network handling options for slow TikTok streams
             "-reconnect", "1",
             "-reconnect_streamed", "1",
@@ -98,12 +98,9 @@ class ThumbnailCapturer:
                 errors="replace"
             )
             
-            # Log any stderr output from FFmpeg
-            if result.stderr:
-                print(f"[!] [Thumbnail] FFmpeg output: {result.stderr[:300]}")
-            
             if result.returncode != 0:
-                print(f"[!] [Thumbnail] FFmpeg failed with code {result.returncode}")
+                if result.stderr:
+                    print(f"[!] [Thumbnail] FFmpeg failed with code {result.returncode}: {result.stderr[:200].strip()}")
                 return False
             
             if os.path.exists(temp_path):

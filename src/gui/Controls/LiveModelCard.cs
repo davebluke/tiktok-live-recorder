@@ -15,11 +15,27 @@ namespace TikTokRecorderGui.Controls
         private bool _isRecording = false;
         private int _viewerCount = 0;
         private string _title = "";
+        private int _pendingUploads = 0;
+        private ToolTip _cardToolTip = new ToolTip();
 
         public LiveModelCard()
         {
             InitializeComponent();
             SetRoundedCorners();
+        }
+
+        /// <summary>
+        /// Gets or sets the number of pending Telegram uploads.
+        /// Displays a small blue number indicator badge on the thumbnail.
+        /// </summary>
+        public int PendingUploads
+        {
+            get { return _pendingUploads; }
+            set
+            {
+                _pendingUploads = value;
+                UpdatePendingUploadsDisplay();
+            }
         }
 
         /// <summary>
@@ -200,26 +216,34 @@ namespace TikTokRecorderGui.Controls
 
         private void SetRoundedCorners()
         {
-            // Apply rounded corners to main panel
+            // Apply rounded corners to main panel with proper Region disposal
+            var oldRegion = panelMain.Region;
             panelMain.Region = CreateRoundedRegion(panelMain.Width, panelMain.Height, 8);
+            if (oldRegion != null) oldRegion.Dispose();
         }
 
         private void MakeCircular(Control control)
         {
-            System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath();
-            path.AddEllipse(0, 0, control.Width, control.Height);
-            control.Region = new Region(path);
+            using (var path = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                path.AddEllipse(0, 0, control.Width, control.Height);
+                var oldRegion = control.Region;
+                control.Region = new Region(path);
+                if (oldRegion != null) oldRegion.Dispose();
+            }
         }
 
         private Region CreateRoundedRegion(int width, int height, int radius)
         {
-            System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath();
-            path.AddArc(0, 0, radius * 2, radius * 2, 180, 90);
-            path.AddArc(width - radius * 2, 0, radius * 2, radius * 2, 270, 90);
-            path.AddArc(width - radius * 2, height - radius * 2, radius * 2, radius * 2, 0, 90);
-            path.AddArc(0, height - radius * 2, radius * 2, radius * 2, 90, 90);
-            path.CloseFigure();
-            return new Region(path);
+            using (var path = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                path.AddArc(0, 0, radius * 2, radius * 2, 180, 90);
+                path.AddArc(width - radius * 2, 0, radius * 2, radius * 2, 270, 90);
+                path.AddArc(width - radius * 2, height - radius * 2, radius * 2, radius * 2, 0, 90);
+                path.AddArc(0, height - radius * 2, radius * 2, radius * 2, 90, 90);
+                path.CloseFigure();
+                return new Region(path);
+            }
         }
 
         private string FormatViewerCount(int count)
@@ -233,9 +257,65 @@ namespace TikTokRecorderGui.Controls
 
         private void ToolTip(string text)
         {
-            var tooltip = new ToolTip();
-            tooltip.SetToolTip(this, text);
-            tooltip.SetToolTip(lblUsername, text);
+            if (_cardToolTip != null && !string.IsNullOrEmpty(text))
+            {
+                _cardToolTip.SetToolTip(this, text);
+                _cardToolTip.SetToolTip(lblUsername, text);
+            }
+        }
+
+        /// <summary>
+        /// Updates the blue pending uploads indicator badge on the thumbnail.
+        /// </summary>
+        private void UpdatePendingUploadsDisplay()
+        {
+            if (_pendingUploads > 0)
+            {
+                lblPendingBadge.Text = _pendingUploads.ToString();
+                int badgeWidth = _pendingUploads > 9 ? 24 : 20;
+                lblPendingBadge.Size = new Size(badgeWidth, 20);
+                lblPendingBadge.Location = new Point(Math.Max(5, pictureSnapshot.Width - badgeWidth - 6), 6);
+                
+                if (_pendingUploads > 9)
+                {
+                    var oldR = lblPendingBadge.Region;
+                    lblPendingBadge.Region = CreateRoundedRegion(lblPendingBadge.Width, lblPendingBadge.Height, 4);
+                    if (oldR != null) oldR.Dispose();
+                }
+                else
+                {
+                    MakeCircular(lblPendingBadge);
+                }
+
+                lblPendingBadge.Visible = true;
+                lblPendingBadge.BringToFront();
+                if (_cardToolTip != null)
+                {
+                    _cardToolTip.SetToolTip(lblPendingBadge, string.Format("{0} pending Telegram upload(s)", _pendingUploads));
+                }
+            }
+            else
+            {
+                lblPendingBadge.Visible = false;
+            }
+        }
+
+        /// <summary>
+        /// Sets the card size dynamically (maintains same aspect ratio for thumbnails).
+        /// Called by MainForm when thumbnail size settings change.
+        /// </summary>
+        public void SetCardSize(int width, int height)
+        {
+            this.Size = new Size(width, height);
+            // panelMain fills the card (Dock=Fill), so it auto-resizes.
+            // panelInfo is docked Bottom with fixed height proportional to card size.
+            int infoHeight = Math.Max(50, (int)(height * 0.24));
+            panelInfo.Height = infoHeight;
+            
+            // Refresh rounded corners for new size
+            SetRoundedCorners();
+            UpdatePendingUploadsDisplay();
+            this.Invalidate();
         }
 
         protected override void OnResize(EventArgs e)

@@ -110,8 +110,12 @@ ENV/
 env.bak/
 venv.bak/
 
-# Cookies (sensitive data)
+# Cookies & credentials (sensitive data)
+cookies.json
 src/cookies.json
+telegram.json
+src/telegram.json
+!src/telegram.example.json
 
 # Spyder project settings
 .spyderproject
@@ -131,17 +135,48 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-# video file extensions
+# Video recordings & temporary stream files
 *.mp4
 *.flv
+*.mkv
+*.ts
+*.part
+*.ytdl
 
-# telegram session file
+# Screenshots, live thumbnails, and archived screen folders
+*.jpg
+*.jpeg
+*.webp
+*.bmp
+*.png
+!docs/assets/*.png
+!src/gui/packages/**/*.png
+old-screens/
+**/old-screens/
+screenshots/
+**/screenshots/
+
+# Telegram session files (including SQLite journal/WAL/SHM)
 *.session
+*.session-journal
+*.session-wal
+*.session-shm
+
+# Local GUI settings & intermediate/publish build outputs
+gui_settings.json
+**/gui_settings.json
+src/gui/obj/
+src/gui/OutputFolder/
+*.pdb
+*.user
+*.suo
+.vs/
 
 # macOS folder metadata
 .DS_Store
 
 .idea/
 
-# Status files for multi-instance monitor
+# Status files & thumbnails for multi-instance monitor
 .tiktok_status/
+**/.tiktok_status/

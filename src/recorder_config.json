@@ -1,0 +1,5 @@
+{
+    "resolution_sensitivity": 46,
+    "on_res_change_restart_after": 1,
+    "corruption_sensitivity": 0.46
+}

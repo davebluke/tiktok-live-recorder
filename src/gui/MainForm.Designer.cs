@@ -24,6 +24,7 @@ namespace TikTokRecorderGui
             this.dataGridStatus = new System.Windows.Forms.DataGridView();
             this.colUsername = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.colState = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.colLastOnline = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.colResolution = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.colFileSize = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.colCurrentFile = new System.Windows.Forms.DataGridViewTextBoxColumn();
@@ -44,6 +45,25 @@ namespace TikTokRecorderGui
             this.chkShowRecordingOnly = new System.Windows.Forms.CheckBox();
             this.panelLiveFooter = new System.Windows.Forms.Panel();
             this.lblLiveDiskSpace = new System.Windows.Forms.Label();
+            this.tabTelegram = new System.Windows.Forms.TabPage();
+            this.panelTelegramMain = new System.Windows.Forms.Panel();
+            this.dataGridTelegram = new System.Windows.Forms.DataGridView();
+            this.colTgUsername = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.colTgStatus = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.colTgPending = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.colTgCurrentFile = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.colTgCurrentFileSize = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.colTgProgress = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.colTgUploaded = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.colTgLastUpload = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.colTgPid = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this.panelTelegramHeader = new System.Windows.Forms.Panel();
+            this.btnRefreshTelegram = new System.Windows.Forms.Button();
+            this.chkOnlyActiveUploads = new System.Windows.Forms.CheckBox();
+            this.panelTelegramFooter = new System.Windows.Forms.Panel();
+            this.lblTelegramSummary = new System.Windows.Forms.Label();
+            this.lblTelegramDiskSpace = new System.Windows.Forms.Label();
+            this.lblTelegramRefreshStatus = new System.Windows.Forms.Label();
             this.panelHeader = new System.Windows.Forms.Panel();
             this.lblTitle = new System.Windows.Forms.Label();
             this.btnSettings = new System.Windows.Forms.Button();
@@ -53,6 +73,7 @@ namespace TikTokRecorderGui
             // tabControl
             this.tabControl.Controls.Add(this.tabStatus);
             this.tabControl.Controls.Add(this.tabLiveModels);
+            this.tabControl.Controls.Add(this.tabTelegram);
             this.tabControl.Dock = System.Windows.Forms.DockStyle.Fill;
             this.tabControl.Font = new System.Drawing.Font("Segoe UI", 10F);
             this.tabControl.Location = new System.Drawing.Point(0, 50);
@@ -90,7 +111,7 @@ namespace TikTokRecorderGui
             this.dataGridStatus.CellBorderStyle = System.Windows.Forms.DataGridViewCellBorderStyle.SingleHorizontal;
             this.dataGridStatus.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
             this.dataGridStatus.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] {
-                this.colUsername, this.colState, this.colResolution, this.colFileSize,
+                this.colUsername, this.colState, this.colLastOnline, this.colResolution, this.colFileSize,
                 this.colCurrentFile, this.colUptime, this.colLastHeartbeat, this.colOutputPath
             });
             this.dataGridStatus.Dock = System.Windows.Forms.DockStyle.Fill;
@@ -116,6 +137,11 @@ namespace TikTokRecorderGui
             this.colState.Name = "colState";
             this.colState.ReadOnly = true;
             this.colState.FillWeight = 60;
+
+            this.colLastOnline.HeaderText = "Last Online";
+            this.colLastOnline.Name = "colLastOnline";
+            this.colLastOnline.ReadOnly = true;
+            this.colLastOnline.FillWeight = 70;
 
             this.colResolution.HeaderText = "Resolution";
             this.colResolution.Name = "colResolution";
@@ -267,8 +293,8 @@ namespace TikTokRecorderGui
 
             // chkShowRecordingOnly
             this.chkShowRecordingOnly.AutoSize = true;
-            this.chkShowRecordingOnly.Checked = true;
-            this.chkShowRecordingOnly.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.chkShowRecordingOnly.Checked = false;
+            this.chkShowRecordingOnly.CheckState = System.Windows.Forms.CheckState.Unchecked;
             this.chkShowRecordingOnly.Font = new System.Drawing.Font("Segoe UI", 9F);
             this.chkShowRecordingOnly.ForeColor = System.Drawing.Color.LightGray;
             this.chkShowRecordingOnly.Location = new System.Drawing.Point(385, 12);
@@ -297,6 +323,193 @@ namespace TikTokRecorderGui
             this.lblLiveDiskSpace.Size = new System.Drawing.Size(150, 15);
             this.lblLiveDiskSpace.TabIndex = 0;
             this.lblLiveDiskSpace.Text = "💾 Free: --";
+
+            // tabTelegram
+            this.tabTelegram.Controls.Add(this.panelTelegramMain);
+            this.tabTelegram.Controls.Add(this.panelTelegramFooter);
+            this.tabTelegram.Controls.Add(this.panelTelegramHeader);
+            this.tabTelegram.Location = new System.Drawing.Point(4, 28);
+            this.tabTelegram.Name = "tabTelegram";
+            this.tabTelegram.Padding = new System.Windows.Forms.Padding(3);
+            this.tabTelegram.Size = new System.Drawing.Size(992, 518);
+            this.tabTelegram.TabIndex = 2;
+            this.tabTelegram.Text = "✈️ Telegram Uploads";
+            this.tabTelegram.UseVisualStyleBackColor = true;
+
+            // panelTelegramHeader
+            this.panelTelegramHeader.BackColor = System.Drawing.Color.FromArgb(35, 35, 42);
+            this.panelTelegramHeader.Controls.Add(this.btnRefreshTelegram);
+            this.panelTelegramHeader.Controls.Add(this.chkOnlyActiveUploads);
+            this.panelTelegramHeader.Dock = System.Windows.Forms.DockStyle.Top;
+            this.panelTelegramHeader.Location = new System.Drawing.Point(3, 3);
+            this.panelTelegramHeader.Name = "panelTelegramHeader";
+            this.panelTelegramHeader.Size = new System.Drawing.Size(986, 45);
+            this.panelTelegramHeader.TabIndex = 0;
+
+            // btnRefreshTelegram
+            this.btnRefreshTelegram.BackColor = System.Drawing.Color.FromArgb(60, 60, 70);
+            this.btnRefreshTelegram.FlatAppearance.BorderSize = 0;
+            this.btnRefreshTelegram.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnRefreshTelegram.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.btnRefreshTelegram.ForeColor = System.Drawing.Color.White;
+            this.btnRefreshTelegram.Location = new System.Drawing.Point(10, 8);
+            this.btnRefreshTelegram.Name = "btnRefreshTelegram";
+            this.btnRefreshTelegram.Size = new System.Drawing.Size(120, 28);
+            this.btnRefreshTelegram.TabIndex = 0;
+            this.btnRefreshTelegram.Text = "🔄 Refresh Now";
+            this.btnRefreshTelegram.UseVisualStyleBackColor = false;
+            this.btnRefreshTelegram.Click += new System.EventHandler(this.btnRefreshTelegram_Click);
+
+            // chkOnlyActiveUploads
+            this.chkOnlyActiveUploads.AutoSize = true;
+            this.chkOnlyActiveUploads.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.chkOnlyActiveUploads.ForeColor = System.Drawing.Color.LightGray;
+            this.chkOnlyActiveUploads.Location = new System.Drawing.Point(145, 14);
+            this.chkOnlyActiveUploads.Name = "chkOnlyActiveUploads";
+            this.chkOnlyActiveUploads.Size = new System.Drawing.Size(225, 19);
+            this.chkOnlyActiveUploads.TabIndex = 1;
+            this.chkOnlyActiveUploads.Text = "Only show active or queued uploads";
+            this.chkOnlyActiveUploads.UseVisualStyleBackColor = true;
+            this.chkOnlyActiveUploads.CheckedChanged += new System.EventHandler(this.chkOnlyActiveUploads_CheckedChanged);
+
+            // panelTelegramMain
+            this.panelTelegramMain.Controls.Add(this.dataGridTelegram);
+            this.panelTelegramMain.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.panelTelegramMain.Location = new System.Drawing.Point(3, 48);
+            this.panelTelegramMain.Name = "panelTelegramMain";
+            this.panelTelegramMain.Size = new System.Drawing.Size(986, 427);
+            this.panelTelegramMain.TabIndex = 1;
+
+            // dataGridTelegram
+            this.dataGridTelegram.AllowUserToAddRows = false;
+            this.dataGridTelegram.AllowUserToDeleteRows = false;
+            this.dataGridTelegram.AllowUserToResizeRows = false;
+            this.dataGridTelegram.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
+            this.dataGridTelegram.BackgroundColor = System.Drawing.Color.FromArgb(25, 25, 30);
+            this.dataGridTelegram.BorderStyle = System.Windows.Forms.BorderStyle.None;
+            this.dataGridTelegram.CellBorderStyle = System.Windows.Forms.DataGridViewCellBorderStyle.SingleHorizontal;
+            this.dataGridTelegram.ColumnHeadersBorderStyle = System.Windows.Forms.DataGridViewHeaderBorderStyle.None;
+            this.dataGridTelegram.ColumnHeadersHeight = 35;
+            this.dataGridTelegram.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            this.dataGridTelegram.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] {
+                this.colTgUsername,
+                this.colTgStatus,
+                this.colTgPending,
+                this.colTgCurrentFile,
+                this.colTgCurrentFileSize,
+                this.colTgProgress,
+                this.colTgUploaded,
+                this.colTgLastUpload,
+                this.colTgPid});
+            this.dataGridTelegram.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.dataGridTelegram.EnableHeadersVisualStyles = false;
+            this.dataGridTelegram.GridColor = System.Drawing.Color.FromArgb(45, 45, 55);
+            this.dataGridTelegram.Location = new System.Drawing.Point(0, 0);
+            this.dataGridTelegram.MultiSelect = false;
+            this.dataGridTelegram.Name = "dataGridTelegram";
+            this.dataGridTelegram.ReadOnly = true;
+            this.dataGridTelegram.RowHeadersVisible = false;
+            this.dataGridTelegram.RowTemplate.Height = 35;
+            this.dataGridTelegram.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
+            this.dataGridTelegram.Size = new System.Drawing.Size(986, 427);
+            this.dataGridTelegram.TabIndex = 0;
+
+            // colTgUsername
+            this.colTgUsername.HeaderText = "Username";
+            this.colTgUsername.Name = "colTgUsername";
+            this.colTgUsername.ReadOnly = true;
+            this.colTgUsername.FillWeight = 80;
+
+            // colTgStatus
+            this.colTgStatus.HeaderText = "Upload Status";
+            this.colTgStatus.Name = "colTgStatus";
+            this.colTgStatus.ReadOnly = true;
+            this.colTgStatus.FillWeight = 70;
+
+            // colTgPending
+            this.colTgPending.HeaderText = "Pending";
+            this.colTgPending.Name = "colTgPending";
+            this.colTgPending.ReadOnly = true;
+            this.colTgPending.FillWeight = 45;
+
+            // colTgCurrentFile
+            this.colTgCurrentFile.HeaderText = "Current Upload";
+            this.colTgCurrentFile.Name = "colTgCurrentFile";
+            this.colTgCurrentFile.ReadOnly = true;
+            this.colTgCurrentFile.FillWeight = 110;
+
+            // colTgCurrentFileSize
+            this.colTgCurrentFileSize.HeaderText = "Current Upload File Size";
+            this.colTgCurrentFileSize.Name = "colTgCurrentFileSize";
+            this.colTgCurrentFileSize.ReadOnly = true;
+            this.colTgCurrentFileSize.FillWeight = 75;
+
+            // colTgProgress
+            this.colTgProgress.HeaderText = "Progress";
+            this.colTgProgress.Name = "colTgProgress";
+            this.colTgProgress.ReadOnly = true;
+            this.colTgProgress.FillWeight = 55;
+
+            // colTgUploaded
+            this.colTgUploaded.HeaderText = "Uploaded";
+            this.colTgUploaded.Name = "colTgUploaded";
+            this.colTgUploaded.ReadOnly = true;
+            this.colTgUploaded.FillWeight = 80;
+
+            // colTgLastUpload
+            this.colTgLastUpload.HeaderText = "Last Upload";
+            this.colTgLastUpload.Name = "colTgLastUpload";
+            this.colTgLastUpload.ReadOnly = true;
+            this.colTgLastUpload.FillWeight = 70;
+
+            // colTgPid
+            this.colTgPid.HeaderText = "PID";
+            this.colTgPid.Name = "colTgPid";
+            this.colTgPid.ReadOnly = true;
+            this.colTgPid.FillWeight = 40;
+
+            // panelTelegramFooter
+            this.panelTelegramFooter.BackColor = System.Drawing.Color.FromArgb(35, 35, 42);
+            this.panelTelegramFooter.Controls.Add(this.lblTelegramSummary);
+            this.panelTelegramFooter.Controls.Add(this.lblTelegramDiskSpace);
+            this.panelTelegramFooter.Controls.Add(this.lblTelegramRefreshStatus);
+            this.panelTelegramFooter.Dock = System.Windows.Forms.DockStyle.Bottom;
+            this.panelTelegramFooter.Location = new System.Drawing.Point(3, 475);
+            this.panelTelegramFooter.Name = "panelTelegramFooter";
+            this.panelTelegramFooter.Size = new System.Drawing.Size(986, 40);
+            this.panelTelegramFooter.TabIndex = 2;
+
+            // lblTelegramSummary
+            this.lblTelegramSummary.AutoSize = true;
+            this.lblTelegramSummary.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.lblTelegramSummary.ForeColor = System.Drawing.Color.LightGray;
+            this.lblTelegramSummary.Location = new System.Drawing.Point(10, 12);
+            this.lblTelegramSummary.Name = "lblTelegramSummary";
+            this.lblTelegramSummary.Size = new System.Drawing.Size(250, 15);
+            this.lblTelegramSummary.TabIndex = 0;
+            this.lblTelegramSummary.Text = "Active: 0 | Queued: 0 | Total Uploaded: 0 (0 MB)";
+
+            // lblTelegramDiskSpace
+            this.lblTelegramDiskSpace.Anchor = System.Windows.Forms.AnchorStyles.Right;
+            this.lblTelegramDiskSpace.AutoSize = true;
+            this.lblTelegramDiskSpace.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.lblTelegramDiskSpace.ForeColor = System.Drawing.Color.FromArgb(100, 200, 150);
+            this.lblTelegramDiskSpace.Location = new System.Drawing.Point(670, 12);
+            this.lblTelegramDiskSpace.Name = "lblTelegramDiskSpace";
+            this.lblTelegramDiskSpace.Size = new System.Drawing.Size(150, 15);
+            this.lblTelegramDiskSpace.TabIndex = 1;
+            this.lblTelegramDiskSpace.Text = "💾 Free: --";
+
+            // lblTelegramRefreshStatus
+            this.lblTelegramRefreshStatus.Anchor = System.Windows.Forms.AnchorStyles.Right;
+            this.lblTelegramRefreshStatus.AutoSize = true;
+            this.lblTelegramRefreshStatus.Font = new System.Drawing.Font("Segoe UI", 8F);
+            this.lblTelegramRefreshStatus.ForeColor = System.Drawing.Color.Gray;
+            this.lblTelegramRefreshStatus.Location = new System.Drawing.Point(860, 14);
+            this.lblTelegramRefreshStatus.Name = "lblTelegramRefreshStatus";
+            this.lblTelegramRefreshStatus.Size = new System.Drawing.Size(110, 13);
+            this.lblTelegramRefreshStatus.TabIndex = 2;
+            this.lblTelegramRefreshStatus.Text = "Auto-refresh in 5s";
 
             // panelHeader
             this.panelHeader.BackColor = System.Drawing.Color.FromArgb(40, 40, 48);
@@ -365,6 +578,13 @@ namespace TikTokRecorderGui
             this.panelLiveModelsMain.ResumeLayout(false);
             this.panelLiveHeader.ResumeLayout(false);
             this.panelLiveHeader.PerformLayout();
+            this.tabTelegram.ResumeLayout(false);
+            this.panelTelegramMain.ResumeLayout(false);
+            ((System.ComponentModel.ISupportInitialize)(this.dataGridTelegram)).EndInit();
+            this.panelTelegramHeader.ResumeLayout(false);
+            this.panelTelegramHeader.PerformLayout();
+            this.panelTelegramFooter.ResumeLayout(false);
+            this.panelTelegramFooter.PerformLayout();
             this.panelHeader.ResumeLayout(false);
             this.panelHeader.PerformLayout();
             this.ResumeLayout(false);
@@ -375,6 +595,7 @@ namespace TikTokRecorderGui
         private System.Windows.Forms.TabControl tabControl;
         private System.Windows.Forms.TabPage tabStatus;
         private System.Windows.Forms.TabPage tabLiveModels;
+        private System.Windows.Forms.TabPage tabTelegram;
         private System.Windows.Forms.Panel panelHeader;
         private System.Windows.Forms.Label lblTitle;
         private System.Windows.Forms.Button btnSettings;
@@ -386,6 +607,7 @@ namespace TikTokRecorderGui
         private System.Windows.Forms.Label lblRefreshStatus;
         private System.Windows.Forms.DataGridViewTextBoxColumn colUsername;
         private System.Windows.Forms.DataGridViewTextBoxColumn colState;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colLastOnline;
         private System.Windows.Forms.DataGridViewTextBoxColumn colResolution;
         private System.Windows.Forms.DataGridViewTextBoxColumn colFileSize;
         private System.Windows.Forms.DataGridViewTextBoxColumn colCurrentFile;
@@ -401,6 +623,24 @@ namespace TikTokRecorderGui
         private System.Windows.Forms.CheckBox chkShowRecordingOnly;
         private System.Windows.Forms.Panel panelLiveFooter;
         private System.Windows.Forms.Label lblLiveDiskSpace;
+        private System.Windows.Forms.Panel panelTelegramMain;
+        private System.Windows.Forms.DataGridView dataGridTelegram;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colTgUsername;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colTgStatus;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colTgPending;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colTgCurrentFile;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colTgCurrentFileSize;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colTgProgress;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colTgUploaded;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colTgLastUpload;
+        private System.Windows.Forms.DataGridViewTextBoxColumn colTgPid;
+        private System.Windows.Forms.Panel panelTelegramHeader;
+        private System.Windows.Forms.Button btnRefreshTelegram;
+        private System.Windows.Forms.CheckBox chkOnlyActiveUploads;
+        private System.Windows.Forms.Panel panelTelegramFooter;
+        private System.Windows.Forms.Label lblTelegramSummary;
+        private System.Windows.Forms.Label lblTelegramDiskSpace;
+        private System.Windows.Forms.Label lblTelegramRefreshStatus;
         private System.Windows.Forms.Timer refreshTimer;
         private System.Windows.Forms.Timer snapshotTimer;
     }

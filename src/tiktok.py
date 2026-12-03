@@ -4,7 +4,16 @@ import logging
 import requests
 import re
 from datetime import datetime
+import threading
+import queue
 import colorama
+
+# Windows keyboard detection
+try:
+    import msvcrt
+    HAS_MSVCRT = True
+except ImportError:
+    HAS_MSVCRT = False
 
 # Initialize colorama for Windows support
 colorama.init()
@@ -29,6 +38,8 @@ except ImportError:
             def set_waiting(self): pass
             def set_recording(self, filename): pass
             def update_recording_progress(self, size): pass
+            def update_resolution(self, resolution): pass
+            def update_telegram_status(self, *args, **kwargs): pass
             def heartbeat(self): pass
             def set_stopped(self): pass
 
@@ -46,6 +57,18 @@ except ImportError:
             def stop(self): pass
             def cleanup(self): pass
 
+# --- TELEGRAM UPLOADER AND WORKER FOR POST-RECORDING UPLOADS ---
+try:
+    from src.upload.telegram import Telegram as TelegramUploader
+    from src.upload.telegram_worker import TelegramUploadWorker
+except ImportError:
+    try:
+        from upload.telegram import Telegram as TelegramUploader
+        from upload.telegram_worker import TelegramUploadWorker
+    except ImportError:
+        TelegramUploader = None
+        TelegramUploadWorker = None
+
 # -------------------------------------------
 
 # ANSI Colors
@@ -58,7 +81,9 @@ class TikTok:
     TIKREC_API = "https://tikrec.com"
     BASE_URL = "https://www.tiktok.com"
     
-    def __init__(self, output, mode, user, ffmpeg="ffmpeg", interval=5, update_check=True):
+    def __init__(self, output, mode, user, ffmpeg="ffmpeg", interval=5, update_check=True,
+                 resolution_sensitivity=70, on_res_change_restart_after=1, telegram_upload=False,
+                 corruption_sensitivity=0.65):
         self.output = output
         self.mode = mode
         self.user = user
@@ -66,8 +91,39 @@ class TikTok:
         self.interval = interval
         self.update_check = update_check
         
+        # Resolution change detection settings
+        self.resolution_sensitivity = resolution_sensitivity
+        self.on_res_change_restart_after = on_res_change_restart_after
+        self.corruption_sensitivity = corruption_sensitivity
+        
         # Initialize status manager for multi-instance monitoring
         self.status_manager = StatusManager(user, output_path=self.output)
+
+        # Telegram upload settings
+        self.telegram_upload = telegram_upload
+        self.telegram_worker = None
+        if self.telegram_upload:
+            if TelegramUploadWorker is not None:
+                try:
+                    self.telegram_worker = TelegramUploadWorker(
+                        status_manager=self.status_manager,
+                        username=self.user
+                    )
+                    if self.telegram_worker.telegram_client:
+                        if not self.telegram_worker.telegram_client.is_authorized():
+                            print(f"[*] [Telegram] Session not yet authorized. Authorizing now...")
+                            self.telegram_worker.telegram_client.ensure_authorized()
+                        print(f"[*] Telegram upload worker initialized and authorized successfully")
+                    else:
+                        print(f"[!] Failed to initialize Telegram client. Check telegram.json")
+                except Exception as tg_err:
+                    print(f"[!] Failed to initialize Telegram upload worker: {tg_err}")
+                    self.telegram_worker = None
+            else:
+                print(f"[!] Telegram upload requested but telethon/worker is not available")
+                print(f"[!] Install it with: pip install telethon")
+        else:
+            self.status_manager.update_telegram_status(enabled=False, status="DISABLED")
         
         # Thumbnail capturer (initialized when recording starts)
         self.thumbnail_capturer = None
@@ -168,10 +224,11 @@ class TikTok:
         Uses live_core_sdk_data for highest quality stream selection (like original repo).
         """
         import json as json_module
+        self._last_room_offline = False
         
         try:
             url = f"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={room_id}"
-            response = requests.get(url, headers=self.headers).json()
+            response = requests.get(url, headers=self.headers, timeout=10).json()
             
             # Extract stream URL
             if "data" in response:
@@ -180,6 +237,7 @@ class TikTok:
                 # Check live status (2 = Live, 4 = Finish/Offline)
                 status = data.get("status")
                 if status != 2:
+                    self._last_room_offline = True
                     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                     print(f"[!] {timestamp} - Stream status is {status}, not live (2)")
                     return None
@@ -282,19 +340,34 @@ class TikTok:
             return room_id, True
         return None, False
 
-    def start_recording(self, stream_url):
+    def _refresh_stream_url(self, room_id=None):
+        """
+        Re-fetch a fresh stream URL from TikTok to reset CDN edge state,
+        forcing fresh SPS/PPS headers and a clean IDR keyframe.
+        """
+        if room_id:
+            fresh_url = self.get_stream_url(room_id)
+            if fresh_url:
+                return fresh_url
+        new_room_id = self.get_room_id()
+        if new_room_id:
+            return self.get_stream_url(new_room_id)
+        return None
+
+    def start_recording(self, stream_url, room_id=None):
         """
         Starts the recording process using the Smart Recorder.
-        Monitors for resolution changes (e.g. PK Battles) and restarts automatically.
+        Monitors for resolution changes and stream corruption, restarting automatically.
         """
         current_date = datetime.now().strftime("%Y.%m.%d_%H-%M-%S")
         filename = f"v02__{self.user}_{current_date}.mp4"
         output_path = os.path.join(self.output, filename)
+        part_counter = 1
+        self.status_manager.set_recording(filename)
 
         print(f"\n[*] [TikTok] Recording started for {self.user}")
         print(f"[*] [TikTok] Output: {output_path}")
 
-        # --- SMART RECORDING LOOP ---
         # --- SMART RECORDING LOOP ---
         try:
             while True:
@@ -308,28 +381,64 @@ class TikTok:
                 temp_path = os.path.join(self.output, temp_filename)
                 
                 # Pass execution to the smart recorder module
-                # status will be: "FINISHED", "RESTART", "ERROR", or "MANUAL_STOP"
-                status = record_stream(stream_url, temp_path, self.ffmpeg, self.status_manager)
+                # status will be: "FINISHED", "RESTART", "RESTART_CORRUPTION", "ERROR", "MANUAL_STOP", or "STOP_AND_EXIT"
+                status = record_stream(
+                    stream_url, temp_path, self.ffmpeg, self.status_manager,
+                    resolution_sensitivity=self.resolution_sensitivity,
+                    corruption_sensitivity=self.corruption_sensitivity,
+                )
                 
                 # The conversion already renamed the file (from _flv.mp4 to .mp4)
                 # so the final path is without the _flv suffix
                 final_path = temp_path.replace("_flv.mp4", ".mp4")
                 if os.path.exists(final_path):
                     print(f"[*] [TikTok] Recording saved: {final_path}")
+                    # Upload to Telegram if enabled
+                    screenshot_path = os.path.splitext(final_path)[0] + ".jpg"
+                    self._upload_to_telegram(final_path, screenshot_path if os.path.exists(screenshot_path) else None)
 
-                if status == "RESTART":
+                if status in ("RESTART", "RESTART_CORRUPTION"):
+                    part_counter += 1
+                    timestamp = datetime.now().strftime("%H-%M-%S")
+                    base_name = f"v02__{self.user}_{current_date}_{timestamp}_part{part_counter}.mp4"
+                    filename = base_name
+                    output_path = os.path.join(self.output, base_name)
+                    self.status_manager.set_recording(filename)
+
+                    if status == "RESTART_CORRUPTION":
+                        print("[*] [TikTok] Re-fetching fresh stream URL after corruption detection...")
+                        fresh_url = self._refresh_stream_url(room_id=room_id)
+                        if not fresh_url:
+                            print("[!] [TikTok] Stream is no longer live after corruption split.")
+                            status = "FINISHED"
+                            break
+                        stream_url = fresh_url
+                        if self.thumbnail_capturer:
+                            self.thumbnail_capturer.stream_url = fresh_url
+                        print(f"[*] [TikTok] Starting clean part {part_counter}: {filename}")
+                        continue
+
                     # Resolution changed!
                     print(f"[*] [TikTok] Restarting recording session due to resolution change...")
-                    
-                    # Create a new filename for the next part
-                    # Format: user_Date_Time_Part2.mp4
-                    timestamp = datetime.now().strftime("%H-%M-%S")
-                    base_name = f"v02__{self.user}_{current_date}_{timestamp}.mp4"
-                    filename = base_name # Update filename for next loop
-                    output_path = os.path.join(self.output, base_name)
-                    
-                    # Small buffer to let the OS release file locks
-                    time.sleep(1)
+                    # Wait before starting new segment (configurable)
+                    restart_delay = self.on_res_change_restart_after
+                    if restart_delay > 0:
+                        print(f"[*] [TikTok] Waiting {restart_delay}s before starting new segment...")
+                        time.sleep(restart_delay)
+
+                    print("[*] [TikTok] Refreshing stream URL for updated resolution/quality...")
+                    fresh_url = self._refresh_stream_url(room_id=room_id)
+                    if fresh_url:
+                        stream_url = fresh_url
+                        if self.thumbnail_capturer:
+                            self.thumbnail_capturer.stream_url = fresh_url
+                    elif getattr(self, "_last_room_offline", False):
+                        print("[!] [TikTok] Stream ended right as resolution changed.")
+                        status = "FINISHED"
+                        break
+                    else:
+                        print("[*] [TikTok] Keeping active stream URL after transient refresh check.")
+                    print(f"[*] [TikTok] Starting new segment part {part_counter}: {filename}")
                     continue 
                 
                 elif status == "FINISHED":
@@ -339,6 +448,10 @@ class TikTok:
                 elif status == "MANUAL_STOP":
                     print(f"[*] [TikTok] Recording stopped by user.")
                     break
+
+                elif status == "STOP_AND_EXIT":
+                    print(f"[*] [TikTok] Recording stopped by user (Exit requested).")
+                    break
                 
                 elif status == "ERROR":
                     print(f"[!] [TikTok] An error occurred while recording.")
@@ -346,14 +459,77 @@ class TikTok:
                     
         except KeyboardInterrupt:
              # Just in case it bubbles up here
-             return "MANUAL_STOP"
+             return "STOP_AND_EXIT"
         
         # If we exit loop naturally or via non-manual stop logic (though loop handles most)
-        if 'status' in locals() and status == "MANUAL_STOP":
-            return "MANUAL_STOP"
+        if 'status' in locals() and status in ("MANUAL_STOP", "STOP_AND_EXIT"):
+            return status
             
         return "FINISHED"
         # ----------------------------
+
+    def _prompt_post_recording_action(self, timeout_seconds=10):
+        """
+        Interactive prompt when user stops recording with 'q' and telegram upload is enabled.
+        Allows choosing between resuming search or exiting session after upload finishes.
+        """
+        if HAS_MSVCRT:
+            while msvcrt.kbhit():
+                try:
+                    msvcrt.getch()
+                except Exception:
+                    break
+
+        print("\n" + "=" * 62)
+        print(f"[*] Recording saved & queued for Telegram upload!")
+        print(f"[*] Target user: {self.user}")
+        print("-" * 62)
+        print("What would you like to do?")
+        print("  [1] Upload and RESUME searching/recording as usual (default)")
+        print("  [2] Upload and STOP session (exit after upload completes)")
+        print("-" * 62)
+        print(f"Enter choice [1/2] (Auto-resumes in {timeout_seconds}s if no input): ", end="", flush=True)
+
+        choice = None
+        if HAS_MSVCRT:
+            start_time = time.time()
+            while time.time() - start_time < timeout_seconds:
+                if msvcrt.kbhit():
+                    ch = msvcrt.getch()
+                    try:
+                        char = ch.decode("utf-8")
+                    except Exception:
+                        char = ""
+                    if char in ("1", "2"):
+                        choice = char
+                        print(char)
+                        break
+                    elif char in ("\r", "\n"):
+                        choice = "1"
+                        print("1 (default)")
+                        break
+                time.sleep(0.1)
+            if choice is None:
+                print(f"\n[*] Timeout reached ({timeout_seconds}s) - defaulting to [1] Resume searching.")
+                choice = "1"
+        else:
+            try:
+                user_input = input()
+                choice = "2" if user_input.strip() == "2" else "1"
+            except Exception:
+                choice = "1"
+
+        print("=" * 62 + "\n")
+        return choice
+
+    def _upload_to_telegram(self, file_path, screenshot_path=None):
+        """
+        Enqueue a recorded file for background Telegram upload.
+        Never blocks recording or resolution restarts.
+        """
+        if not self.telegram_upload or not self.telegram_worker:
+            return
+        self.telegram_worker.enqueue(file_path, screenshot_path=screenshot_path)
 
     def run(self):
         """
@@ -389,17 +565,33 @@ class TikTok:
                         except Exception as thumb_err:
                             print(f"[!] Thumbnail capture init failed: {thumb_err}")
                         
-                        status = self.start_recording(stream_url)
+                        status = self.start_recording(stream_url, room_id=room_id)
                         
                         # Stop thumbnail capture when recording ends
                         if self.thumbnail_capturer:
                             self.thumbnail_capturer.stop()
                         
                         # Handle different end statuses
-                        if status == "MANUAL_STOP":
-                             print(f"[*] Manual stop detected. Resuming monitoring in 3 seconds...")
-                             time.sleep(3)
-                             continue
+                        if status == "STOP_AND_EXIT":
+                            print(f"\n[*] Stop and exit requested. Terminating session for {self.user}...")
+                            self.status_manager.set_stopped()
+                            break
+
+                        elif status == "MANUAL_STOP":
+                            if self.telegram_upload:
+                                choice = self._prompt_post_recording_action()
+                                if choice == "2":
+                                    print(f"[*] Option [2] chosen: Stopping session for {self.user}.")
+                                    self.status_manager.set_stopped()
+                                    break
+                                else:
+                                    print(f"[*] Option [1] chosen: Resuming monitoring for {self.user} in 3 seconds...")
+                                    time.sleep(3)
+                                    continue
+                            else:
+                                print(f"[*] Manual stop detected. Resuming monitoring in 3 seconds...")
+                                time.sleep(3)
+                                continue
                         
                         elif status == "FINISHED":
                             # Stream ended naturally - check again soon
@@ -419,11 +611,11 @@ class TikTok:
                                 continue
                     else:
                         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                        print(f"[*] {timestamp} - {RED}{self.user} is offline.{RESET} Checking again...", end="\r")
+                        print(f"[*] {timestamp} - {RED}{self.user} is offline.{RESET} Next check in {self.interval:.0f} min...")
                         self.status_manager.set_waiting()
                 else:
                     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    print(f"[*] {timestamp} - {RED}{self.user} is offline.{RESET} Checking again...", end="\r")
+                    print(f"[*] {timestamp} - {RED}{self.user} is offline.{RESET} Next check in {self.interval:.0f} min...")
                     self.status_manager.set_waiting()
 
                 if self.mode == "manual":
@@ -451,3 +643,17 @@ class TikTok:
             except Exception as e:
                 print(f"\n[!] Unexpected Error: {e}")
                 time.sleep(10)
+
+        # Drain any remaining Telegram uploads before complete exit
+        if self.telegram_upload and self.telegram_worker:
+            pending = self.telegram_worker.get_pending_count()
+            if pending > 0:
+                print(f"\n[*] [Telegram] Waiting for {pending} active/queued upload(s) to finish before shutdown...")
+                print(f"[*] (Press CTRL+C again to force quit without uploading)")
+                try:
+                    self.telegram_worker.wait_pending()
+                    print(f"[*] [Telegram] All pending uploads completed successfully.")
+                except KeyboardInterrupt:
+                    print(f"\n[*] [Telegram] Shutdown forced by user, remaining uploads skipped.")
+
+        self.status_manager.set_stopped()

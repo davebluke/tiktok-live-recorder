@@ -52,6 +52,30 @@ namespace TikTokRecorderGui.Services
                         status.AgeSeconds = (int)age;
                         status.IsStale = age > STALE_THRESHOLD_SECONDS;
 
+                        // Backfill current uploading file size from disk for older running instances
+                        if (status.TelegramStatus == "UPLOADING" &&
+                            status.TelegramCurrentFileMb <= 0 &&
+                            !string.IsNullOrEmpty(status.TelegramCurrentFile))
+                        {
+                            try
+                            {
+                                string candidatePath = status.TelegramCurrentFile;
+                                if (!File.Exists(candidatePath) && !string.IsNullOrEmpty(status.OutputPath))
+                                {
+                                    candidatePath = Path.Combine(status.OutputPath, Path.GetFileName(status.TelegramCurrentFile));
+                                }
+                                if (File.Exists(candidatePath))
+                                {
+                                    var fi = new FileInfo(candidatePath);
+                                    status.TelegramCurrentFileMb = Math.Round(fi.Length / (1024.0 * 1024.0), 2);
+                                }
+                            }
+                            catch (Exception)
+                            {
+                                // Ignore file access errors during disk size fallback
+                            }
+                        }
+
                         statuses.Add(status);
                     }
                 }

@@ -22,7 +22,7 @@ class VideoManagement:
         return False
 
     @staticmethod
-    def convert_flv_to_mp4(file):
+    def convert_flv_to_mp4(file, ffmpeg_path="ffmpeg"):
         """
         Convert the video from flv format to mp4 format
         """
@@ -34,17 +34,22 @@ class VideoManagement:
             )
             return
 
+        output_mp4 = file.replace("_flv.mp4", ".mp4")
         try:
             ffmpeg.input(file).output(
-                file.replace("_flv.mp4", ".mp4"),
+                output_mp4,
                 c="copy",
                 y="-y",
-            ).run(quiet=True)
+            ).run(cmd=ffmpeg_path or "ffmpeg", quiet=True)
         except ffmpeg.Error as e:
             logger.error(
-                f"ffmpeg error: {e.stderr.decode() if hasattr(e, 'stderr') else str(e)}"
+                f"ffmpeg error: {e.stderr.decode() if hasattr(e, 'stderr') and e.stderr else str(e)}"
             )
+            return
 
-        os.remove(file)
-
-        logger.info("Finished converting {}\n".format(file))
+        if os.path.exists(output_mp4) and os.path.getsize(output_mp4) > 0:
+            if os.path.abspath(output_mp4) != os.path.abspath(file):
+                os.remove(file)
+            logger.info("Finished converting {}\n".format(file))
+        else:
+            logger.error(f"Conversion output missing or empty for {file}; keeping source file.")

@@ -81,6 +81,35 @@ def format_duration(seconds: float) -> str:
         return f"{hours}h {minutes}m"
 
 
+def format_last_online(iso_str: str) -> str:
+    """
+    Format a last_online ISO datetime string into a relative time display.
+    Returns 'Never' if no value, or e.g. '1d 2h 5m ago'.
+    """
+    if not iso_str:
+        return "Never"
+    try:
+        last_online_dt = datetime.fromisoformat(iso_str)
+        delta = datetime.now() - last_online_dt
+        total_seconds = delta.total_seconds()
+
+        if total_seconds < 60:
+            return f"{int(total_seconds)}s ago"
+        elif total_seconds < 3600:
+            return f"{int(total_seconds // 60)}m ago"
+        elif total_seconds < 86400:
+            hours = int(total_seconds // 3600)
+            minutes = int((total_seconds % 3600) // 60)
+            return f"{hours}h {minutes}m ago"
+        else:
+            days = int(total_seconds // 86400)
+            hours = int((total_seconds % 86400) // 3600)
+            minutes = int((total_seconds % 3600) // 60)
+            return f"{days}d {hours}h {minutes}m ago"
+    except Exception:
+        return "Unknown"
+
+
 def get_disk_free_space(path: str) -> tuple:
     """
     Get free disk space for a given path.
@@ -182,6 +211,7 @@ def create_rich_table(statuses: list) -> Table:
     
     table.add_column("Username", style="cyan", width=16, no_wrap=True)
     table.add_column("Status", justify="center", width=14, no_wrap=True)
+    table.add_column("Last Online", justify="center", width=18, no_wrap=True)
     table.add_column("Heartbeat", justify="center", width=12, no_wrap=True)
     table.add_column("PID", justify="right", width=8, no_wrap=True)
     table.add_column("Current File", width=40, no_wrap=True, overflow="ellipsis")
@@ -190,7 +220,7 @@ def create_rich_table(statuses: list) -> Table:
     if not statuses:
         table.add_row(
             "[dim]No instances running[/dim]",
-            "", "", "", "", ""
+            "", "", "", "", "", ""
         )
         return table
     
@@ -202,9 +232,16 @@ def create_rich_table(statuses: list) -> Table:
         pid = str(status.get("pid", "?"))
         current_file = status.get("current_file", "-")
         file_size = status.get("file_size_mb", 0)
+        last_online = status.get("last_online", None)
         
         # Format state with color
         state_text, state_color = get_state_display(state, is_stale)
+        
+        # Format last online
+        last_online_text = format_last_online(last_online)
+        last_online_style = "green" if last_online and "s ago" in last_online_text else (
+            "yellow" if last_online and ("m ago" in last_online_text or "h" in last_online_text) else "dim"
+        )
         
         # Format heartbeat age
         heartbeat_text = format_duration(age_seconds)
@@ -220,6 +257,7 @@ def create_rich_table(statuses: list) -> Table:
         table.add_row(
             username,
             f" [{state_color}]{state_text}[/{state_color}] ",
+            f"[{last_online_style}]{last_online_text}[/{last_online_style}]",
             f"[{heartbeat_style}]{heartbeat_text} ago[/{heartbeat_style}]",
             pid,
             current_file or "-",
@@ -244,8 +282,8 @@ def print_plain_table(statuses: list, check_path: str = None) -> None:
         print()
     
     # Header
-    print(f"{'Username':<15} {'Status':<12} {'Heartbeat':<12} {'PID':<8} {'File':<25} {'Size MB':<8}")
-    print("-" * 80)
+    print(f"{'Username':<15} {'Status':<12} {'Last Online':<18} {'Heartbeat':<12} {'PID':<8} {'File':<25} {'Size MB':<8}")
+    print("-" * 100)
     
     for status in statuses:
         username = status.get("username", "?")[:14]
@@ -255,6 +293,7 @@ def print_plain_table(statuses: list, check_path: str = None) -> None:
         pid = str(status.get("pid", "?"))
         current_file = status.get("current_file", "-")
         file_size = status.get("file_size_mb", 0)
+        last_online = status.get("last_online", None)
         
         # State indicator
         if is_stale:
@@ -266,6 +305,9 @@ def print_plain_table(statuses: list, check_path: str = None) -> None:
         else:
             state_display = state[:10]
         
+        # Format last online
+        last_online_text = format_last_online(last_online)
+        
         # Truncate filename
         if current_file and len(current_file) > 24:
             current_file = "..." + current_file[-21:]
@@ -273,7 +315,7 @@ def print_plain_table(statuses: list, check_path: str = None) -> None:
         size_text = f"{file_size:.1f}" if file_size > 0 else "-"
         heartbeat = format_duration(age_seconds)
         
-        print(f"{username:<15} {state_display:<12} {heartbeat:<12} {pid:<8} {current_file or '-':<25} {size_text:<8}")
+        print(f"{username:<15} {state_display:<12} {last_online_text:<18} {heartbeat:<12} {pid:<8} {current_file or '-':<25} {size_text:<8}")
     
     # Show disk space info
     drives = get_recording_drives(statuses, check_path)

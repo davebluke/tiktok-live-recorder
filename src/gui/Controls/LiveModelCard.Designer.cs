@@ -10,6 +10,11 @@ namespace TikTokRecorderGui.Controls
             {
                 components.Dispose();
             }
+            if (disposing && _cardToolTip != null)
+            {
+                _cardToolTip.Dispose();
+                _cardToolTip = null;
+            }
             base.Dispose(disposing);
         }
 
@@ -24,18 +29,19 @@ namespace TikTokRecorderGui.Controls
             this.lblStatus = new System.Windows.Forms.Label();
             this.lblViewers = new System.Windows.Forms.Label();
             this.panelStatusIndicator = new System.Windows.Forms.Panel();
+            this.lblPendingBadge = new System.Windows.Forms.Label();
             this.panelMain.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.pictureSnapshot)).BeginInit();
             this.panelInfo.SuspendLayout();
             this.SuspendLayout();
 
             // panelMain
-            // NOTE: Add panelInfo first, then pictureSnapshot
-            // In WinForms, docking happens in REVERSE order of adding,
-            // so panelInfo (Bottom) docks first, then pictureSnapshot (Fill) fills remaining space
+            // NOTE: Add pictureSnapshot first, then panelInfo
+            // In WinForms, the LAST control added docks first (highest Z-order),
+            // so panelInfo (Bottom) added last => docks first, then pictureSnapshot (Fill) fills remaining space
             this.panelMain.BackColor = System.Drawing.Color.FromArgb(40, 40, 48);
-            this.panelMain.Controls.Add(this.panelInfo);
             this.panelMain.Controls.Add(this.pictureSnapshot);
+            this.panelMain.Controls.Add(this.panelInfo);
             this.panelMain.Dock = System.Windows.Forms.DockStyle.Fill;
             this.panelMain.Location = new System.Drawing.Point(5, 5);
             this.panelMain.Name = "panelMain";
@@ -45,6 +51,7 @@ namespace TikTokRecorderGui.Controls
 
             // pictureSnapshot
             this.pictureSnapshot.BackColor = System.Drawing.Color.FromArgb(30, 30, 35);
+            this.pictureSnapshot.Controls.Add(this.lblPendingBadge);
             this.pictureSnapshot.Dock = System.Windows.Forms.DockStyle.Fill;
             this.pictureSnapshot.Location = new System.Drawing.Point(3, 3);
             this.pictureSnapshot.Name = "pictureSnapshot";
@@ -52,6 +59,20 @@ namespace TikTokRecorderGui.Controls
             this.pictureSnapshot.SizeMode = System.Windows.Forms.PictureBoxSizeMode.Zoom;
             this.pictureSnapshot.TabIndex = 0;
             this.pictureSnapshot.TabStop = false;
+
+            // lblPendingBadge
+            this.lblPendingBadge.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.lblPendingBadge.BackColor = System.Drawing.Color.FromArgb(0, 136, 204);
+            this.lblPendingBadge.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.lblPendingBadge.Font = new System.Drawing.Font("Segoe UI", 8F, System.Drawing.FontStyle.Bold);
+            this.lblPendingBadge.ForeColor = System.Drawing.Color.White;
+            this.lblPendingBadge.Location = new System.Drawing.Point(158, 6);
+            this.lblPendingBadge.Name = "lblPendingBadge";
+            this.lblPendingBadge.Size = new System.Drawing.Size(20, 20);
+            this.lblPendingBadge.TabIndex = 1;
+            this.lblPendingBadge.Text = "0";
+            this.lblPendingBadge.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
+            this.lblPendingBadge.Visible = false;
 
             // panelInfo
             this.panelInfo.BackColor = System.Drawing.Color.FromArgb(35, 35, 42);
@@ -130,5 +151,6 @@ namespace TikTokRecorderGui.Controls
         private System.Windows.Forms.Label lblStatus;
         private System.Windows.Forms.Label lblViewers;
         private System.Windows.Forms.Panel panelStatusIndicator;
+        private System.Windows.Forms.Label lblPendingBadge;
     }
 }

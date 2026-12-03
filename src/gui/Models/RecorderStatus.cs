@@ -39,6 +39,33 @@ namespace TikTokRecorderGui.Models
         [JsonProperty("last_online")]
         public DateTime? LastOnline { get; set; }
 
+        [JsonProperty("telegram_enabled")]
+        public bool TelegramEnabled { get; set; }
+
+        [JsonProperty("telegram_status")]
+        public string TelegramStatus { get; set; }
+
+        [JsonProperty("telegram_pending")]
+        public int TelegramPending { get; set; }
+
+        [JsonProperty("telegram_current_file")]
+        public string TelegramCurrentFile { get; set; }
+
+        [JsonProperty("telegram_current_file_mb")]
+        public double TelegramCurrentFileMb { get; set; }
+
+        [JsonProperty("telegram_progress_pct")]
+        public int TelegramProgressPct { get; set; }
+
+        [JsonProperty("telegram_uploaded_count")]
+        public int TelegramUploadedCount { get; set; }
+
+        [JsonProperty("telegram_uploaded_mb")]
+        public double TelegramUploadedMb { get; set; }
+
+        [JsonProperty("telegram_last_upload")]
+        public DateTime? TelegramLastUpload { get; set; }
+
         // Computed properties (added by StatusService)
         [JsonIgnore]
         public bool IsStale { get; set; }
@@ -96,6 +123,93 @@ namespace TikTokRecorderGui.Models
                 if (ago.TotalMinutes < 60)
                     return $"{(int)ago.TotalMinutes}m ago";
                 return $"{(int)ago.TotalHours}h ago";
+            }
+        }
+
+        /// <summary>
+        /// Gets last online time as relative duration (e.g., "1d 2h 5m ago").
+        /// Returns "Never" if no online time has been recorded.
+        /// </summary>
+        [JsonIgnore]
+        public string LastOnlineDisplay
+        {
+            get
+            {
+                if (!LastOnline.HasValue)
+                    return "Never";
+
+                var ago = DateTime.Now - LastOnline.Value;
+
+                if (ago.TotalSeconds < 60)
+                    return $"{(int)ago.TotalSeconds}s ago";
+                if (ago.TotalMinutes < 60)
+                    return $"{(int)ago.TotalMinutes}m ago";
+                if (ago.TotalHours < 24)
+                    return $"{(int)ago.TotalHours}h {ago.Minutes}m ago";
+
+                int days = (int)ago.TotalDays;
+                int hours = ago.Hours;
+                int minutes = ago.Minutes;
+                return $"{days}d {hours}h {minutes}m ago";
+            }
+        }
+
+        /// <summary>
+        /// Gets Telegram upload status display text.
+        /// </summary>
+        [JsonIgnore]
+        public string TelegramStatusDisplay
+        {
+            get
+            {
+                if (IsStale) return "STALE";
+                if (!TelegramEnabled) return "DISABLED";
+                return string.IsNullOrEmpty(TelegramStatus) ? "IDLE" : TelegramStatus;
+            }
+        }
+
+        /// <summary>
+        /// Gets the current uploading file size display string.
+        /// </summary>
+        [JsonIgnore]
+        public string TelegramCurrentFileSizeDisplay =>
+            (TelegramStatus == "UPLOADING" && TelegramCurrentFileMb > 0)
+                ? (TelegramCurrentFileMb < 1.0 ? $"{TelegramCurrentFileMb:F2} MB" : $"{TelegramCurrentFileMb:F1} MB")
+                : "-";
+
+        /// <summary>
+        /// Gets progress percentage display string.
+        /// </summary>
+        [JsonIgnore]
+        public string TelegramProgressDisplay =>
+            TelegramStatus == "UPLOADING" ? $"{TelegramProgressPct}%" : (TelegramPending > 0 ? "In Queue" : "-");
+
+        /// <summary>
+        /// Gets uploaded count and MB summary display.
+        /// </summary>
+        [JsonIgnore]
+        public string TelegramUploadedDisplay =>
+            TelegramUploadedCount > 0 ? $"{TelegramUploadedCount} ({TelegramUploadedMb:F1} MB)" : "-";
+
+        /// <summary>
+        /// Gets last upload time as relative duration.
+        /// </summary>
+        [JsonIgnore]
+        public string TelegramLastUploadDisplay
+        {
+            get
+            {
+                if (!TelegramLastUpload.HasValue)
+                    return "Never";
+
+                var ago = DateTime.Now - TelegramLastUpload.Value;
+                if (ago.TotalSeconds < 60)
+                    return $"{(int)ago.TotalSeconds}s ago";
+                if (ago.TotalMinutes < 60)
+                    return $"{(int)ago.TotalMinutes}m ago";
+                if (ago.TotalHours < 24)
+                    return $"{(int)ago.TotalHours}h ago";
+                return $"{(int)ago.TotalDays}d ago";
             }
         }
     }

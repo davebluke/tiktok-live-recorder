@@ -55,6 +55,15 @@ class StatusManager:
         self.file_size_mb: float = 0.0
         self.resolution: Optional[str] = None
         self.last_online: Optional[str] = None
+        self.telegram_enabled: bool = False
+        self.telegram_status: str = "IDLE"
+        self.telegram_pending: int = 0
+        self.telegram_current_file: Optional[str] = None
+        self.telegram_current_file_mb: float = 0.0
+        self.telegram_progress_pct: int = 0
+        self.telegram_uploaded_count: int = 0
+        self.telegram_uploaded_mb: float = 0.0
+        self.telegram_last_upload: Optional[str] = None
         self._lock = threading.Lock()
         self._state = self.STATE_STARTING
         
@@ -80,7 +89,16 @@ class StatusManager:
                 "file_size_mb": round(self.file_size_mb, 2),
                 "output_path": self.output_path,
                 "resolution": self.resolution,
-                "last_online": self.last_online
+                "last_online": self.last_online,
+                "telegram_enabled": self.telegram_enabled,
+                "telegram_status": self.telegram_status,
+                "telegram_pending": self.telegram_pending,
+                "telegram_current_file": self.telegram_current_file,
+                "telegram_current_file_mb": round(self.telegram_current_file_mb, 2),
+                "telegram_progress_pct": self.telegram_progress_pct,
+                "telegram_uploaded_count": self.telegram_uploaded_count,
+                "telegram_uploaded_mb": round(self.telegram_uploaded_mb, 2),
+                "telegram_last_upload": self.telegram_last_upload
             }
             
             # Retry mechanism for Windows file locking issues
@@ -125,6 +143,7 @@ class StatusManager:
         """Set state to WAITING (user offline)."""
         self.current_file = None
         self.file_size_mb = 0.0
+        self.resolution = None
         self.set_state(self.STATE_WAITING)
     
     def set_recording(self, filename: str) -> None:
@@ -174,9 +193,37 @@ class StatusManager:
         self.last_online = datetime.now().isoformat()
         self._write_status()
     
+    def update_telegram_status(self, enabled: bool = None, status: str = None,
+                               pending: int = None, current_file: str = None,
+                               current_file_mb: float = None,
+                               progress_pct: int = None, uploaded_increment: bool = False,
+                               uploaded_mb: float = 0.0) -> None:
+        """
+        Update Telegram upload status fields in the status file.
+        """
+        with self._lock:
+            if enabled is not None:
+                self.telegram_enabled = enabled
+            if status is not None:
+                self.telegram_status = status
+            if pending is not None:
+                self.telegram_pending = max(0, pending)
+            if current_file is not None:
+                self.telegram_current_file = current_file
+            if current_file_mb is not None:
+                self.telegram_current_file_mb = max(0.0, float(current_file_mb))
+            if progress_pct is not None:
+                self.telegram_progress_pct = progress_pct
+            if uploaded_increment:
+                self.telegram_uploaded_count += 1
+                self.telegram_uploaded_mb += uploaded_mb
+                self.telegram_last_upload = datetime.now().isoformat()
+        self._write_status()
+    
     def set_stopped(self) -> None:
         """Set state to STOPPED (clean shutdown)."""
         self.current_file = None
+        self.resolution = None
         self.set_state(self.STATE_STOPPED)
     
     def _cleanup(self) -> None:
@@ -215,6 +262,27 @@ def get_all_statuses(status_dir: str = DEFAULT_STATUS_DIR) -> list:
                     age_seconds = (datetime.now() - last_heartbeat).total_seconds()
                     status["is_stale"] = age_seconds > 60
                     status["age_seconds"] = round(age_seconds)
+
+                    # Backfill current uploading file size from disk for older running instances
+                    if (
+                        status.get("telegram_status") == "UPLOADING"
+                        and (status.get("telegram_current_file_mb") or 0.0) <= 0.0
+                        and status.get("telegram_current_file")
+                    ):
+                        cur_tg_file = status["telegram_current_file"]
+                        candidates = [cur_tg_file]
+                        out_dir = status.get("output_path")
+                        if out_dir:
+                            candidates.append(os.path.join(out_dir, os.path.basename(cur_tg_file)))
+                        for cand in candidates:
+                            if cand and os.path.isfile(cand):
+                                try:
+                                    status["telegram_current_file_mb"] = round(
+                                        os.path.getsize(cand) / (1024 * 1024), 2
+                                    )
+                                    break
+                                except Exception:
+                                    pass
                     
                     statuses.append(status)
             except Exception:
